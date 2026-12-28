@@ -808,15 +808,36 @@ def _yeniden_dene(page, status_path: Path, kalan_deneme: int, mesaj: str):
 
 def otomatik_giris_dene(page, status_path: Path, kalan_deneme: int = 2):
     """Görseli al -> OCR -> kodu yaz -> Giriş'e bas -> sonucu doğrula. Döndürür: 'logged_in' | 'bekliyor'."""
+    def _ocr_log(metin):
+        # OCR teşhis satırları worker.log'a kalıcı yazılır (giriş bilgisi içermez).
+        try:
+            with open(status_path.parent / "worker.log", "a", encoding="utf-8") as fh:
+                fh.write(f"[otomatik] {metin}\n")
+        except Exception:
+            pass
+
     write_json_atomic(status_path, {"state": "logging_in", "message": "CAPTCHA otomatik okunuyor..."})
-    try:
-        image = cm.captcha_al(page, 15)
-    except Exception:
-        publish_captcha(page, status_path, "", 5)
+    _ocr_log("Otomatik çözümleme başladı.")
+    if not captcha_ocr.mevcut_mu():
+        detay = " | ".join(captcha_ocr.son_hatalar())
+        _ocr_log("OCR motoru YOK. " + detay)
+        write_json_atomic(status_path, {
+            "state": "captcha_wait",
+            "message": "Otomatik okuma motoru kurulu değil; kodu elle gir. (" + detay[-160:] + ")",
+        })
+        publish_captcha(page, status_path, ocr_uygula=False)
         return "bekliyor"
     try:
+        image = cm.captcha_al(page, 15)
+    except Exception as exc:
+        _ocr_log(f"Görsel alınamadı: {type(exc).__name__}: {exc}")
+        publish_captcha(page, status_path, "", 5)
+        return "bekliyor"
+    _ocr_log(f"Görsel alındı: {len(image)} bayt")
+    try:
         kod = captcha_ocr.coz(image)
-    except Exception:
+    except Exception as exc:
+        _ocr_log(f"OCR istisna: {type(exc).__name__}: {exc}")
         kod = None
     if not kod:
         # OCR motoru yok/okuyamadı: görseli arayüze bırak, manuel akışa dön.
@@ -824,6 +845,7 @@ def otomatik_giris_dene(page, status_path: Path, kalan_deneme: int = 2):
             detay = " | ".join(captcha_ocr.son_hatalar())
         except Exception:
             detay = ""
+        _ocr_log("OCR aday üretmedi: " + detay)
         msg = "Kod otomatik okunamadı. Resimdeki doğrulama kodunu yazıp gönder."
         if detay:
             msg += " (OCR: " + detay[-200:] + ")"
@@ -834,6 +856,7 @@ def otomatik_giris_dene(page, status_path: Path, kalan_deneme: int = 2):
             "captcha_id": str(time.time_ns()),
         })
         return "bekliyor"
+    _ocr_log(f"OCR adayı kabul edildi ({len(kod)} karakter), forma yazılıyor.")
     print(f"OCR adayı üretildi ({len(kod)} karakter), otomatik denenecek.", flush=True)
     submit_captcha(page, kod, status_path, kaynak="ocr", kalan_deneme=kalan_deneme)
     try:

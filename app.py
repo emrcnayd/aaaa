@@ -139,7 +139,7 @@ def normalize_text(value: str) -> str:
 
 
 def normalize_header(value) -> str:
-    text = str(value).strip().upper().replace("İ", "I").replace("ı", "I")
+    text = str(value).replace("\ufeff", "").strip().upper().replace("İ", "I").replace("ı", "I")
     text = unicodedata.normalize("NFKD", text)
     text = "".join(ch for ch in text if not unicodedata.combining(ch))
     return " ".join(text.split())
@@ -240,8 +240,88 @@ def find_column(columns, aliases):
     return None
 
 
+def _read_excel_any(uploaded_file):
+    """Try every common engine/format; reposition the stream between attempts."""
+    engines = (
+        ("xlsx", "openpyxl"),
+        ("xls", None),
+        ("ods", None),
+        ("xlsm", "openpyxl"),
+    )
+    last_error = None
+    for fmt, engine in engines:
+        try:
+            try:
+                uploaded_file.seek(0)
+            except Exception:
+                pass
+            kwargs = {"dtype": str}
+            if engine:
+                kwargs["engine"] = engine
+            return pd.read_excel(uploaded_file, **kwargs)
+        except ImportError as exc:
+            # Missing optional dependency (e.g. xlrd/odf) - not a file problem.
+            last_error = f"{fmt}: eksik bağımlılık ({exc})"
+        except Exception as exc:
+            name = type(exc).__name__
+            message = str(exc)[:200]
+            if "File is not a zip file" in message or "not a zip" in message.lower():
+                last_error = f"{fmt}: dosya gerçek .xlsx değil (eski .xls biçimi olabilir)"
+            else:
+                last_error = f"{fmt}: {name}: {message}"
+    raise ValueError(
+        "Excel dosyası hiçbir okuyucu ile açılamadı. Son hata: " + str(last_error)
+    )
+
+
+def _sniff_delimited(uploaded_file):
+    """Return a DataFrame if the bytes are actually CSV/TSV text, else None."""
+    try:
+        uploaded_file.seek(0)
+        head = uploaded_file.read(4096)
+        uploaded_file.seek(0)
+    except Exception:
+        return None
+    sample = head.decode("utf-8-sig", errors="replace")
+    first_line = sample.splitlines()[0] if sample.splitlines() else ""
+    if "," not in first_line and ";" not in first_line and "\t" not in first_line:
+        return None
+    for sep in (None, ";", "\t"):
+        try:
+            uploaded_file.seek(0)
+            frame = pd.read_csv(
+                uploaded_file, dtype=str, sep=sep,
+                engine="python" if sep is None else "c",
+            )
+            if len(frame.columns) >= 2:
+                return frame
+        except Exception:
+            continue
+    return None
+
+
 def import_excel(uploaded_file):
-    frame = pd.read_excel(uploaded_file, dtype=str, engine="openpyxl")
+    raw_name = getattr(uploaded_file, "name", "") or ""
+    extension = Path(raw_name).suffix.lower()
+    frame = None
+    if extension == ".csv" or extension == ".txt":
+        frame = _sniff_delimited(uploaded_file)
+        if frame is None:
+            try:
+                uploaded_file.seek(0)
+            except Exception:
+                pass
+            frame = pd.read_csv(uploaded_file, dtype=str, sep=None, engine="python")
+    elif extension == ".xls":
+        frame = _read_excel_any(uploaded_file)
+    else:
+        try:
+            frame = pd.read_excel(uploaded_file, dtype=str, engine="openpyxl")
+        except Exception:
+            # The file may be mislabeled: old .xls, ODS or plain CSV named .xlsx.
+            frame = _sniff_delimited(uploaded_file)
+            if frame is None:
+                frame = _read_excel_any(uploaded_file)
     frame = frame.dropna(how="all")
     col_name = find_column(frame.columns, COLUMN_ALIASES["name"])
     col_user = find_column(frame.columns, COLUMN_ALIASES["username"])
@@ -255,7 +335,11 @@ def import_excel(uploaded_file):
     if col_pass is None:
         missing.append("GİB ŞİFRE")
     if missing:
-        raise ValueError("Eksik sütun(lar): " + ", ".join(missing))
+        found = ", ".join(str(c) for c in list(frame.columns)[:10]) or "(boş sheet)"
+        raise ValueError(
+            "Eksik sütun(lar): " + ", ".join(missing)
+            + " | Dosyada bulunan sütunlar: " + found
+        )
 
     data = pd.DataFrame(
         {
@@ -616,6 +700,21 @@ def render_live_scan_panel(taxpayer_id: int, start_date, end_date, date_range_va
             else:
                 st.info("Kod gönderildi.")
     if process_alive and state in ("captcha_wait", "captcha_wait_retry"):
+        try:
+            import captcha_ocr as _co
+            ocr_hazir = _co.mevcut_mu()
+            ocr_detay = " | ".join(_co.son_hatalar())[-160:]
+        except Exception as exc:
+            ocr_hazir = False
+            ocr_detay = f"captcha_ocr modülü yüklenemedi: {type(exc).__name__}"
+        if ocr_hazir:
+            st.caption("✅ Otomatik okuma motoru hazır.")
+        else:
+            st.error(
+                "⚠️ Otomatik okuma motoru KURULU/ÇALIŞIR değil; buton yalnızca elle kod "
+                "girmeni sağlar. Çözüm: Python 3.12 venv içinde `pip install ddddocr` "
+                "(Python 3.13+ desteklenmez). Son hata: " + (ocr_detay or "bilinmiyor")
+            )
         col_ocr, col_refresh = st.columns(2)
         with col_ocr:
             if st.button("🤖 CAPTCHA'yı otomatik çöz ve giriş yap",
@@ -739,7 +838,7 @@ with st.sidebar:
     )
     st.divider()
     st.caption("Yerel bilgisayar uygulaması")
-    st.caption("Sürüm 0.9.0")
+    st.caption("Sürüm 0.9.1")
     st.caption("Veritabanı bu bilgisayarda tutulur.")
 
 ek_sayfalar.stil()
@@ -837,7 +936,9 @@ elif page == "Excel Aktarımı":
         "Bu sürüm mükellef ünvanlarını kalıcı kaydeder. Kullanıcı kodu ve şifreler yalnızca açık uygulama oturumunun belleğinde tutulur; Tebligat Kontrolü ekranında açıkça onayladığında giriş alanlarına aktarılır. Diske kaydedilmez."
     )
 
-    uploaded = st.file_uploader("Excel dosyanı seç", type=["xlsx"], key="excel_upload_v03")
+    uploaded = st.file_uploader(
+        "Excel dosyanı seç", type=["xlsx", "xlsm", "xls", "csv"], key="excel_upload_v04"
+    )
     if uploaded is not None and st.button("Excel'i Aktar", type="primary"):
         try:
             result = import_excel(uploaded)
