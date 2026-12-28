@@ -820,9 +820,16 @@ def otomatik_giris_dene(page, status_path: Path, kalan_deneme: int = 2):
         kod = None
     if not kod:
         # OCR motoru yok/okuyamadı: görseli arayüze bırak, manuel akışa dön.
+        try:
+            detay = " | ".join(captcha_ocr.son_hatalar())
+        except Exception:
+            detay = ""
+        msg = "Kod otomatik okunamadı. Resimdeki doğrulama kodunu yazıp gönder."
+        if detay:
+            msg += " (OCR: " + detay[-200:] + ")"
         write_json_atomic(status_path, {
             "state": "captcha_wait",
-            "message": "Kod otomatik okunamadı. Resimdeki doğrulama kodunu yazıp gönder.",
+            "message": msg,
             "captcha_image": base64.b64encode(image).decode("ascii"),
             "captcha_id": str(time.time_ns()),
         })

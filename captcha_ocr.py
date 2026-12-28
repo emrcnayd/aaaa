@@ -5,17 +5,36 @@ Bu modül tek işi yapar: captcha_modulu ile alınan PNG baytlarını metne çev
 Portalın doğrulama görseli büyük/küçük harf + rakamlardan oluştuğu için
 ddddocr kullanılır; ddddocr kurulmamışsa veya hata verirse tesseract yedek olarak denenir.
 
-GÜVENLİK NOTU: Görsel ve çözülen kod yalnızca bellekte tutulur; diske yazılmaz,
-loglanmaz. OCR başarısız olursa sistem mevcut manuel akışa sorunsuz döner.
-"""
-import re
+TANI LOGU: GİB_CAPTCHA_DEBUG=1 ortam değişkeni set edilirse, OCR motorunun
+durumu ve ürettiği aday kodlar stderr'e yazılır (giriş bilgisi içermez).
 
-# GİB güvenlik sözcüğü tipik uzunluk aralığı; dışındaki çıktılar reddedilir.
+GÜVENLİK NOTU: Görsel diske yazılmaz; yalnızca bellekte işlenir.
+"""
+import os
+import re
+import sys
+
 MIN_LEN = 4
 MAX_LEN = 8
 KARAKTER_DESEN = re.compile(r"^[A-Za-z0-9]+$")
 
 _ocr_cache = {}
+_hata_gunlugu = []
+
+
+def _debug_uygulaniyor():
+    return os.environ.get("GİB_CAPTCHA_DEBUG") == "1" or os.environ.get("GIB_CAPTCHA_DEBUG") == "1"
+
+
+def _log(mesaj):
+    _hata_gunlugu.append(mesaj)
+    if _debug_uygulaniyor():
+        print("[captcha_ocr] " + mesaj, file=sys.stderr, flush=True)
+
+
+def son_hatalar():
+    """Son OCR denemelerinin kısa hata özeti (arayüzde göstermek için)."""
+    return list(_hata_gunlugu[-3:])
 
 
 def _temizle(metin):
@@ -34,7 +53,9 @@ def _ddddocr_oku(image_bytes):
         import ddddocr  # ağır import: yalnızca ilk kullanımda yüklenir
         ocr = ddddocr.DdddOcr(show_ad=False)
         _ocr_cache["ddddocr"] = ocr
-    return _temizle(ocr.classification(image_bytes))
+    ham = ocr.classification(image_bytes)
+    _log(f"ddddocr ham çıktı: {ham!r}")
+    return _temizle(ham)
 
 
 def _tesseract_oku(image_bytes):
@@ -49,40 +70,43 @@ def _tesseract_oku(image_bytes):
         _ocr_cache["tesseract"] = ocr
     img = Image.open(io.BytesIO(image_bytes)).convert("L")
     config = "--oem 1 --psm 7 -c tessedit_char_whitelist=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-    return _temizle(ocr.image_to_string(img, config=config))
+    ham = ocr.image_to_string(img, config=config)
+    _log(f"tesseract ham çıktı: {ham!r}")
+    return _temizle(ham)
 
 
 def coz(image_bytes):
     """CAPTCHA PNG baytlarını metin olarak döndürür; güvenilmezse None."""
     if not image_bytes:
+        _log("Boş görsel verildi.")
         return None
-    for okuyucu in (_ddddocr_oku, _tesseract_oku):
+    _log(f"Görsel boyutu: {len(image_bytes)} bayt")
+    for ad, okuyucu in (("ddddocr", _ddddocr_oku), ("tesseract", _tesseract_oku)):
         try:
             kod = okuyucu(image_bytes)
             if kod:
+                _log(f"{ad} adayı kabul edildi ({len(kod)} karakter).")
                 return kod
-        except Exception:
-            # Kurulum eksik / model hatası -> sıradaki okuyucuya geç, akışı bozma.
-            continue
+        except ImportError as exc:
+            _log(f"{ad} kurulu değil: {exc}")
+        except Exception as exc:
+            _log(f"{ad} hatası: {type(exc).__name__}: {exc}")
     return None
 
 
 def mevcut_mu():
     """En az bir OCR motoru kullanılabilir mi? (arayüzde buton göstermek için)."""
-    denenecek = []
-    if "ddddocr" not in _ocr_cache:
-        try:
-            import ddddocr  # noqa: F401
-            denenecek.append(True)
-        except Exception:
-            pass
-    else:
-        denenecek.append(True)
-    if not denenecek:
-        try:
-            import pytesseract  # noqa: F401
-            from PIL import Image  # noqa: F401
-            denenecek.append(True)
-        except Exception:
-            pass
-    return bool(denenecek)
+    if "ddddocr" in _ocr_cache:
+        return True
+    try:
+        import ddddocr  # noqa: F401
+        return True
+    except Exception as exc:
+        _log(f"ddddocr import edilemedi: {type(exc).__name__}: {exc}")
+    try:
+        import pytesseract  # noqa: F401
+        from PIL import Image  # noqa: F401
+        return True
+    except Exception:
+        pass
+    return False
