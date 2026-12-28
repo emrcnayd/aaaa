@@ -1,0 +1,31 @@
+E-TEBLIGAT TAKIP v0.4 - OTOMATIK GIRIS ALANI DOLDURMA
+
+KURULUM
+1) Streamlit'i CTRL+C ile durdur.
+2) Bu ZIP icindeki app.py, portal_worker.py ve requirements.txt dosyalarini C:\EtebligatTakip klasorune kopyala ve mevcut dosyalarin yerine koy.
+3) venv klasorunu, data klasorunu ve data\etebligat.db dosyasini silme.
+4) PowerShell:
+   cd C:\EtebligatTakip
+   .\venv\Scripts\Activate.ps1
+   python -m pip install -r requirements.txt
+   python -m playwright install chromium
+   streamlit run app.py
+
+KULLANIM
+1) Excel dosyasini bu Streamlit oturumunda aktar. Kullanici kodu ve sifre yalnizca Streamlit oturum belleginde bulunur.
+2) Tebligat Kontrolu sayfasinda mukellefi sec.
+3) Tarayiciyi Ac dugmesine bas.
+4) Giris sayfasi acikken 'Secili mukellefin giris bilgilerini doldur' dugmesine bas.
+5) Sistem kullanici kodu ve sifre alanlarini doldurur; formu gondermez.
+6) Guvenlik sozcugu/CAPTCHA'yi manuel tamamla ve Giris butonuna kendin bas.
+7) e-Tebligat sayfasina git, uygulamada sectigin kurumla ayni kurum filtresini sec; belge turu ve okunma durumu icin tumunu birak; Filtrele'ye bas.
+8) Ana uygulamaya don ve Taramayi Baslat dugmesine bas.
+
+GUVENLIK VE SINIRLAR
+- Kullanici adi ve sifre SQLite'a, JSON dosyalarina veya log dosyalarina yazilmaz.
+- Kullanici adi ve sifre, uygulama tarafindan worker surecine yalnizca kullanici otomatik doldurma dugmesine bastiginda, surecin stdin pipe'i uzerinden bellekten gonderilir.
+- Worker bu bilgileri sadece sayfadaki alanlara yazar; degerleri loglamaz ve oturum sonunda bellekte tutmak icin saklamaz.
+- CAPTCHA, guvenlik sozcugu, SMS veya diger ek dogrulamalar otomatik asılmaz. Giris formu otomatik gonderilmez; kullanici kendisi tamamlar ve onaylar.
+- Otomatik doldurma yalnizca dijital.gib.gov.tr alan adinda, gorunen ve guvenli sekilde taninabilen kullanici/parola alanlarinda calisir. Alanlar belirsizse doldurma yapmaz ve hata gosterir.
+- Tebligatlar acilmaz, indirilmez veya arsivlenmez.
+- ZIP'i acarken var olan data klasorunu ve etebligat.db dosyasini silmeyin.
