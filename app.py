@@ -577,7 +577,7 @@ def render_live_scan_panel(taxpayer_id: int, start_date, end_date, date_range_va
         st.warning("Açık tarayıcı başka bir mükellefe ait. Devam etmek için önce Tarayıcı Oturumunu Kapat.")
         return
 
-    if state in ("captcha_wait", "logged_in"):
+    if state in ("captcha_wait", "captcha_wait_retry", "logged_in"):
         (st.success if state == "logged_in" else st.info)(message)
     elif state in ("captcha_missing", "manual_login", "logging_in"):
         st.warning(message)
@@ -615,9 +615,19 @@ def render_live_scan_panel(taxpayer_id: int, start_date, end_date, date_range_va
                 st.error(info)
             else:
                 st.info("Kod gönderildi.")
-    if process_alive and state in ("captcha_wait", "captcha_missing"):
-        if st.button("Doğrulama görselini yeniden al", key=f"captcha_refresh_{taxpayer_id}"):
-            send_worker_message({"action": "refresh_captcha"})
+    if process_alive and state in ("captcha_wait", "captcha_wait_retry"):
+        col_ocr, col_refresh = st.columns(2)
+        with col_ocr:
+            if st.button("🤖 CAPTCHA'yı otomatik çöz ve giriş yap",
+                         key=f"captcha_auto_{taxpayer_id}", type="primary", width="stretch"):
+                ok, info = send_worker_message({"action": "auto_solve_captcha"})
+                if not ok:
+                    st.error(info)
+                else:
+                    st.info("Otomatik çözümleme başlatıldı; 2 saniye içinde durum güncellenir.")
+        with col_refresh:
+            if st.button("Doğrulama görselini yeniden al", key=f"captcha_refresh_{taxpayer_id}", width="stretch"):
+                send_worker_message({"action": "refresh_captcha"})
     if current_status.get("diagnostics"):
         with st.expander("Teknik bilgi (destek için kopyala)"):
             st.json(current_status["diagnostics"])

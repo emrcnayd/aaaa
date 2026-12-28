@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
 
 import captcha_modulu as cm
+import captcha_ocr
 
 LOGIN_URL = "https://dijital.gib.gov.tr/portal/login"
 MAX_PAGES = 500
@@ -754,8 +755,12 @@ def fill_login_fields(page, username: str, password: str):
 
 
 
-def publish_captcha(page, status_path: Path, prefix: str = "", wait_seconds: int = 15):
-    """CAPTCHA görselini arayüze iletir; bulunamazsa tarayıcıda elle giriş yolu kalır."""
+def publish_captcha(page, status_path: Path, prefix: str = "", wait_seconds: int = 15, ocr_uygula: bool = True):
+    """CAPTCHA görselini arayüze iletir; bulunamazsa tarayıcıda elle giriş yolu kalır.
+
+    ocr_uygula=True ise görsel önce otomatik okunur (captcha_ocr). OCR tutarsa
+    kod doğrudan yazılır ve tek deneme yapılır; tutmazsa mevcut manuel akış aynen sürer.
+    """
     try:
         image = cm.captcha_al(page, wait_seconds)
     except Exception as exc:
@@ -770,6 +775,16 @@ def publish_captcha(page, status_path: Path, prefix: str = "", wait_seconds: int
                 pass
         write_json_atomic(status_path, payload)
         return
+    if ocr_uygula:
+        try:
+            otomatik_kod = captcha_ocr.coz(image)
+        except Exception:
+            otomatik_kod = None
+        if otomatik_kod:
+            # Kısa log: yalnızca uzunluk bilgisi yazılır, kod değeri loglanmaz.
+            print(f"OCR adayı üretildi ({len(otomatik_kod)} karakter), otomatik denenecek.", flush=True)
+            submit_captcha(page, otomatik_kod, status_path, kaynak="ocr")
+            return
     write_json_atomic(status_path, {
         "state": "captcha_wait",
         "message": prefix + "Resimdeki doğrulama kodunu yazıp gönder.",
@@ -778,8 +793,55 @@ def publish_captcha(page, status_path: Path, prefix: str = "", wait_seconds: int
     })
 
 
-def submit_captcha(page, code: str, status_path: Path):
-    """Kullanıcının yazdığı kodla tek bir giriş denemesi yapar."""
+def _yeniden_dene(page, status_path: Path, kalan_deneme: int, mesaj: str):
+    """OCR denemesi tutmadıysa yeni görsel al; deneme bittiyse arayüzde elle kod ekranına dön."""
+    if kalan_deneme <= 0:
+        publish_captcha(page, status_path, mesaj, 5)
+        return
+    sonuc = otomatik_giris_dene(page, status_path, kalan_deneme=kalan_deneme - 1)
+    if sonuc != "logged_in":
+        write_json_atomic(status_path, {
+            "state": "captcha_wait_retry",
+            "message": mesaj + "Otomatik denemeler tükendi; aşağıdaki koda elle bakabilirsin.",
+        })
+
+
+def otomatik_giris_dene(page, status_path: Path, kalan_deneme: int = 2):
+    """Görseli al -> OCR -> kodu yaz -> Giriş'e bas -> sonucu doğrula. Döndürür: 'logged_in' | 'bekliyor'."""
+    write_json_atomic(status_path, {"state": "logging_in", "message": "CAPTCHA otomatik okunuyor..."})
+    try:
+        image = cm.captcha_al(page, 15)
+    except Exception:
+        publish_captcha(page, status_path, "", 5)
+        return "bekliyor"
+    try:
+        kod = captcha_ocr.coz(image)
+    except Exception:
+        kod = None
+    if not kod:
+        # OCR motoru yok/okuyamadı: görseli arayüze bırak, manuel akışa dön.
+        write_json_atomic(status_path, {
+            "state": "captcha_wait",
+            "message": "Kod otomatik okunamadı. Resimdeki doğrulama kodunu yazıp gönder.",
+            "captcha_image": base64.b64encode(image).decode("ascii"),
+            "captcha_id": str(time.time_ns()),
+        })
+        return "bekliyor"
+    print(f"OCR adayı üretildi ({len(kod)} karakter), otomatik denenecek.", flush=True)
+    submit_captcha(page, kod, status_path, kaynak="ocr", kalan_deneme=kalan_deneme)
+    try:
+        durum = (read_json(status_path) or {}).get("state")
+    except Exception:
+        durum = None
+    return "logged_in" if durum == "logged_in" else "bekliyor"
+
+
+def submit_captcha(page, code: str, status_path: Path, kaynak: str = "kullanici", kalan_deneme: int = 2):
+    """Yazılan/okunan kodla tek bir giriş denemesi yapar.
+
+    kaynak='ocr' ise başarısızlıkta sessizce yeni görselle yeniden denenir (_yeniden_dene);
+    kullanıcı kodunda davranış eskisiyle birebir aynıdır.
+    """
     write_json_atomic(status_path, {"state": "logging_in", "message": "Giriş deneniyor..."})
     try:
         if urlparse(page.url).hostname != "dijital.gib.gov.tr":
@@ -801,6 +863,10 @@ def submit_captcha(page, code: str, status_path: Path):
         return
 
     if not cm.giris_formu_kapandi_mi(page, 20):
+        if kaynak == "ocr":
+            _yeniden_dene(page, status_path, kalan_deneme,
+                          "Otomatik kod reddedildi, yeniden deneniyor... ")
+            return
         publish_captcha(page, status_path, "Giriş tamamlanmadı; bilgileri veya kodu kontrol et. ", 5)
         return
     try:
@@ -994,7 +1060,12 @@ def run(workdir: Path):
                 continue
 
             if action == "refresh_captcha":
-                publish_captcha(page, status_path)
+                # ocr_uygula=False: bu komut yalnızca yeni görseli kullanıcıya gösterir.
+                publish_captcha(page, status_path, ocr_uygula=False)
+                continue
+
+            if action == "auto_solve_captcha":
+                otomatik_giris_dene(page, status_path, kalan_deneme=int(command.get("deneme", 2)))
                 continue
 
             if action == "submit_captcha":

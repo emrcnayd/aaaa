@@ -17,7 +17,10 @@ KULLANIM
 3) Tarayiciyi Ac dugmesine bas.
 4) Giris sayfasi acikken 'Secili mukellefin giris bilgilerini doldur' dugmesine bas.
 5) Sistem kullanici kodu ve sifre alanlarini doldurur; formu gondermez.
-6) Guvenlik sozcugu/CAPTCHA'yi manuel tamamla ve Giris butonuna kendin bas.
+6) Guvenlik sozcugu/CAPTCHA otomatik cozulmeye calisilir (ddddocr OCR):
+   - Kod okunursa sistem yazip Giriş'e kendisi basar; tutmazsa yeni gorselle en fazla 2 kez daha dener.
+   - Otomatik cozulemezse gorsel arayuze dusurulur; kodu elle yazip Gorender diyebilirsin (manuel akis aynen calisir).
+   - Akisi kendin kontrol etmek istersen gorume altindaki 'CAPTCHA'y otomatik coz ve giris yap' dugmesini kullanabilirsin.
 7) e-Tebligat sayfasina git, uygulamada sectigin kurumla ayni kurum filtresini sec; belge turu ve okunma durumu icin tumunu birak; Filtrele'ye bas.
 8) Ana uygulamaya don ve Taramayi Baslat dugmesine bas.
 
@@ -25,7 +28,8 @@ GUVENLIK VE SINIRLAR
 - Kullanici adi ve sifre SQLite'a, JSON dosyalarina veya log dosyalarina yazilmaz.
 - Kullanici adi ve sifre, uygulama tarafindan worker surecine yalnizca kullanici otomatik doldurma dugmesine bastiginda, surecin stdin pipe'i uzerinden bellekten gonderilir.
 - Worker bu bilgileri sadece sayfadaki alanlara yazar; degerleri loglamaz ve oturum sonunda bellekte tutmak icin saklamaz.
-- CAPTCHA, guvenlik sozcugu, SMS veya diger ek dogrulamalar otomatik asılmaz. Giris formu otomatik gonderilmez; kullanici kendisi tamamlar ve onaylar.
+- CAPTCHA gorseli ve OCR sonucu diske yazilmaz, loglanmaz; yalnizca bellekte islenir.
+- Otomatik CAPTCHA cozumu yalnizca dijital.gib.gov.tr alan adinda ve mevcut manuel akisin yaninda calisir; cozulemezse manuel giris her zaman mümkündür. SMS gibi ek dogrulamalar otomatik asilmaz.
 - Otomatik doldurma yalnizca dijital.gib.gov.tr alan adinda, gorunen ve guvenli sekilde taninabilen kullanici/parola alanlarinda calisir. Alanlar belirsizse doldurma yapmaz ve hata gosterir.
 - Tebligatlar acilmaz, indirilmez veya arsivlenmez.
 - ZIP'i acarken var olan data klasorunu ve etebligat.db dosyasini silmeyin.
